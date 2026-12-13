@@ -6,6 +6,10 @@ on:
         description: 'release tag to publish under (must be new, e.g. v0.4.7)'
         type: string
         default: 'v0.4.7'
+      publish:
+        description: 'publish the clean installer to the release (true or false)'
+        type: string
+        default: 'false'
 permissions:
   contents: write
 jobs:
@@ -116,6 +120,7 @@ jobs:
           Invoke-WebRequest -Uri $asset.url -Headers @{ Authorization = "Bearer $env:TOKEN"; Accept = "application/octet-stream" } -OutFile "src/tests/fixtures/invoices-4000-ar.xlsx"
           "fixture bytes: " + (Get-Item src/tests/fixtures/invoices-4000-ar.xlsx).Length
       - name: acceptance on the installed program
+        id: acc
         continue-on-error: true
         timeout-minutes: 25
         shell: pwsh
@@ -133,6 +138,7 @@ jobs:
             acceptance.log
           if-no-files-found: ignore
       - name: publish the CLEAN installer
+        if: ${{ inputs.publish == 'true' && steps.acc.outcome == 'success' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -144,6 +150,7 @@ jobs:
           gh release upload $tag "DATORA-Setup.exe" --repo ${{ github.repository }} --clobber
           (gh release view $tag --repo ${{ github.repository }} --json assets | ConvertFrom-Json).assets | ForEach-Object { "asset: $($_.name) $($_.size) bytes" }
       - name: prove the published asset is the clean build
+        if: ${{ inputs.publish == 'true' && steps.acc.outcome == 'success' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
