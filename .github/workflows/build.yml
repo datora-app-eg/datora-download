@@ -71,7 +71,7 @@ jobs:
         working-directory: src/build
         shell: pwsh
         run: |
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=0.4.7 /DMyVersionInfoVersion=0.4.7.12 /O"OutputAcceptance" installer.iss
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=0.4.7 /DMyVersionInfoVersion=0.4.7.12 /DMyDist=dist-acceptance\DATORA /O"OutputAcceptance" installer.iss
           $acc = "OutputAcceptance\DATORA-Setup.exe"
           if (-not (Test-Path $acc)) { throw "the acceptance installer was not produced" }
           "ACCEPTANCE installer: $((Get-Item $acc).Length) bytes"
@@ -122,6 +122,7 @@ jobs:
         run: |
           $env:PYTHONIOENCODING = "utf-8"
           $env:DATORA_ACCEPTANCE = "1"
+          $env:DATORA_EXPECT_VERSION = "0.4.7"
           python src/build/acceptance.py --exe "$env:LOCALAPPDATA\DATORA\DATORA.exe" --data "src/tests/fixtures/invoices-4000-ar.xlsx" --out acceptance 2>&1 | Tee-Object -FilePath acceptance.log
       - uses: actions/upload-artifact@v4
         if: always()
