@@ -1,0 +1,119 @@
+name: build-windows
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'release tag to publish under (must be new, e.g. v0.4.7)'
+        type: string
+        default: 'v0.4.7'
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: checkout the private source
+        uses: actions/checkout@v4
+        with:
+          repository: datora-app-eg/datora-source
+          ref: main
+          token: ${{ secrets.SOURCE_TOKEN }}
+          path: src
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: install dependencies
+        working-directory: src
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r build/requirements-win10.txt
+      - name: build the app
+        working-directory: src/build
+        run: >
+          pyinstaller --noconfirm --onedir --windowed --name DATORA --icon DATORA-brand.ico
+          --add-data "../app/ui.html;app" --add-data "../app/config.json;app"
+          --paths ../app --hidden-import webview --collect-all reportlab --collect-all pdfminer
+          --collect-all pdfplumber --collect-all pandas --collect-all arabic_reshaper
+          --collect-all bidi launcher.py
+      - name: build the installer
+        working-directory: src/build
+        shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=0.4.7 /DMyVersionInfoVersion=0.4.7.10 installer.iss
+          if (-not (Test-Path "Output\DATORA-Setup.exe")) { throw "the installer was not produced" }
+          $s = Get-Item "Output\DATORA-Setup.exe"
+          "installer size: $($s.Length) bytes"
+          "sha256: $((Get-FileHash $s.FullName -Algorithm SHA256).Hash.ToLower())"
+      - name: silent install
+        shell: pwsh
+        run: |
+          $dir = "$env:LOCALAPPDATA\DATORA"
+          $p = Start-Process -FilePath "src\build\Output\DATORA-Setup.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir" -Wait -PassThru
+          "installer exit code: $($p.ExitCode)"
+          if (-not (Test-Path "$dir\DATORA.exe")) { throw "DATORA.exe was not installed" }
+          "installed exe: $dir\DATORA.exe"
+      - name: install Excel
+        continue-on-error: true
+        timeout-minutes: 25
+        shell: pwsh
+        run: |
+          $odt = "$env:TEMP\odt"
+          New-Item -ItemType Directory -Force -Path $odt | Out-Null
+          Invoke-WebRequest -UseBasicParsing "https://officecdn.microsoft.com/pr/wsus/setup.exe" -OutFile "$odt\setup.exe" -TimeoutSec 300
+          $cfg = @'
+          <Configuration>
+            <Add OfficeClientEdition="64" Channel="PerpetualVL2024">
+              <Product ID="Excel2024Volume">
+                <Language ID="MatchOS" />
+              </Product>
+            </Add>
+            <Display Level="None" AcceptEULA="TRUE" />
+            <Property Name="AUTOACTIVATE" Value="0" />
+          </Configuration>
+          '@
+          $cfg | Out-File -Encoding utf8 "$odt\cfg.xml"
+          $p = Start-Process -FilePath "$odt\setup.exe" -ArgumentList "/configure","$odt\cfg.xml" -Wait -PassThru
+          "ODT exit code: $($p.ExitCode)"
+          Get-ChildItem "C:\Program Files\Microsoft Office" -Recurse -Filter EXCEL.EXE -ErrorAction SilentlyContinue | Select-Object -First 1 FullName
+      - name: fetch the real 4000-row fixture
+        continue-on-error: true
+        shell: pwsh
+        env:
+          TOKEN: ${{ secrets.SOURCE_TOKEN }}
+        run: |
+          New-Item -ItemType Directory -Force -Path src/tests/fixtures | Out-Null
+          $h = @{ Authorization = "Bearer $env:TOKEN"; Accept = "application/vnd.github+json" }
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/datora-app-eg/datora-source/releases/tags/ci-fixtures" -Headers $h
+          $asset = $rel.assets | Where-Object { $_.name -like "*.xlsx" } | Select-Object -First 1
+          if (-not $asset) { throw "no xlsx on the ci-fixtures release" }
+          Invoke-WebRequest -Uri $asset.url -Headers @{ Authorization = "Bearer $env:TOKEN"; Accept = "application/octet-stream" } -OutFile "src/tests/fixtures/invoices-4000-ar.xlsx"
+          "fixture bytes: " + (Get-Item src/tests/fixtures/invoices-4000-ar.xlsx).Length
+      - name: acceptance on the installed program
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          $env:PYTHONIOENCODING = "utf-8"
+          python src/build/acceptance.py --exe "$env:LOCALAPPDATA\DATORA\DATORA.exe" --data "src/tests/fixtures/invoices-4000-ar.xlsx" --out acceptance 2>&1 | Tee-Object -FilePath acceptance.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: acceptance-table
+          path: |
+            acceptance/acceptance.json
+            acceptance.log
+          if-no-files-found: ignore
+      - name: publish the installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ inputs.tag }}"
+          Copy-Item "src\build\Output\DATORA-Setup.exe" "DATORA-Setup.exe" -Force
+          "size: " + (Get-Item DATORA-Setup.exe).Length
+          "sha256: " + (Get-FileHash DATORA-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          gh release view $tag --repo ${{ github.repository }} *> $null
+          if ($LASTEXITCODE -ne 0) { gh release create $tag --repo ${{ github.repository }} --title "DATORA for Windows" --notes "DATORA setup for Windows." --latest }
+          gh release upload $tag "DATORA-Setup.exe" --repo ${{ github.repository }} --clobber
+          (gh release view $tag --repo ${{ github.repository }} --json assets | ConvertFrom-Json).assets | ForEach-Object { "asset: $($_.name) $($_.size) bytes" }
