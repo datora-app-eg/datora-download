@@ -127,7 +127,7 @@ jobs:
         run: |
           $env:PYTHONIOENCODING = "utf-8"
           $env:DATORA_ACCEPTANCE = "1"
-          $env:DATORA_EXPECT_VERSION = "0.4.7"
+          $env:DATORA_EXPECT_VERSION = (Get-Content "src/app/config.json" -Raw | ConvertFrom-Json).version   # never goes stale again
           python src/build/acceptance.py --exe "$env:LOCALAPPDATA\DATORA\DATORA.exe" --data "src/tests/fixtures/invoices-4000-ar.xlsx" --out acceptance 2>&1 | Tee-Object -FilePath acceptance.log
       - uses: actions/upload-artifact@v4
         if: always()
