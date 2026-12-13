@@ -136,7 +136,20 @@ jobs:
           path: |
             acceptance/acceptance.json
             acceptance.log
+            acceptance/board_from_excel.png
           if-no-files-found: ignore
+      - name: publish the Excel picture as public proof
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if (Test-Path "acceptance/board_from_excel.png") {
+            gh release view ci-proof --repo ${{ github.repository }} *> $null
+            if ($LASTEXITCODE -ne 0) { gh release create ci-proof --repo ${{ github.repository }} --title "CI proof images" --notes "Board pictures rendered by Excel in CI." }
+            gh release upload ci-proof "acceptance/board_from_excel.png" --repo ${{ github.repository }} --clobber
+            "uploaded acceptance/board_from_excel.png"
+          } else { "no picture was produced" }
       - name: publish the CLEAN installer
         if: ${{ inputs.publish == 'true' && steps.acc.outcome == 'success' }}
         shell: pwsh
