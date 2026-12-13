@@ -137,6 +137,7 @@ jobs:
             acceptance/acceptance.json
             acceptance.log
             acceptance/board_from_excel.png
+            acceptance/board_ci.xlsx
           if-no-files-found: ignore
       - name: publish the Excel picture as public proof
         if: always()
